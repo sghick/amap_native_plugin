@@ -9,6 +9,20 @@ class AmapMapController {
 
   final MethodChannel _channel;
 
+  /// Sets the map's rendering target/limit on Android, iOS and HarmonyOS.
+  ///
+  /// SDK defaults are unchanged until this method is called. Only 30 and 60
+  /// are supported; actual rendering may be lower because of SDK scheduling,
+  /// visibility and device load.
+  Future<void> setRenderFps(int fps) {
+    if (fps != 30 && fps != 60) {
+      throw ArgumentError.value(fps, 'fps', 'Must be 30 or 60.');
+    }
+    return _channel.invokeMethod<void>('setRenderFps', <String, Object?>{
+      'fps': fps,
+    });
+  }
+
   Future<void> moveCamera({required AmapLatLng center, required double zoom}) {
     return _channel.invokeMethod<void>('moveCamera', <String, Object?>{
       'center': center.toJson(),

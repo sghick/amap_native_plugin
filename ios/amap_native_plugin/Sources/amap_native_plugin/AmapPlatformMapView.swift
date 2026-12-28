@@ -47,6 +47,14 @@ final class AmapPlatformMapView: NSObject, FlutterPlatformView, MAMapViewDelegat
         return
       }
       switch call.method {
+      case "setRenderFps":
+        let args = call.arguments as? [String: Any]
+        guard let fps = args?["fps"] as? Int, fps == 30 || fps == 60 else {
+          result(FlutterError(code: "invalid_arguments", message: "fps must be 30 or 60.", details: nil))
+          return
+        }
+        self?.mapView.maxRenderFrame = UInt(fps)
+        result(nil)
       case "updateMyLocation":
         let args = call.arguments as? [String: Any]
         self?.mapView.showsUserLocation = args?["showMyLocation"] as? Bool ?? false

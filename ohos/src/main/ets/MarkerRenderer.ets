@@ -6,10 +6,12 @@ export class MarkerImage {
   readonly descriptor: BitmapDescriptor;
   readonly bitmap: image.PixelMap;
   readonly anchorU: number;
-  constructor(descriptor: BitmapDescriptor, bitmap: image.PixelMap, anchorU: number) {
+  readonly anchorV: number;
+  constructor(descriptor: BitmapDescriptor, bitmap: image.PixelMap, anchorU: number, anchorV: number) {
     this.descriptor = descriptor;
     this.bitmap = bitmap;
     this.anchorU = anchorU;
+    this.anchorV = anchorV;
   }
   release(): void { this.bitmap.release(); }
 }
@@ -35,6 +37,7 @@ export async function renderMarker(args: Arguments): Promise<MarkerImage> {
   const context = canvas.getContext('2d');
   context.clearRect(0, 0, width, height);
   const bytes = args.get('imageBytes');
+  const hasImage = bytes instanceof Uint8Array && bytes.byteLength > 0;
   if (bytes instanceof Uint8Array && bytes.byteLength > 0) {
     const source = image.createImageSource(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer);
     try {
@@ -63,5 +66,7 @@ export async function renderMarker(args: Arguments): Promise<MarkerImage> {
     await pixelMap.release();
     throw new Error('AMap could not create a marker bitmap.');
   }
-  return new MarkerImage(descriptor, pixelMap, logicalWidth / (2 * width));
+  // Image pins touch the map at their bottom; fallback circles stay centered.
+  const anchorV = hasImage ? (height + logicalHeight) / (2 * height) : 0.5;
+  return new MarkerImage(descriptor, pixelMap, logicalWidth / (2 * width), anchorV);
 }

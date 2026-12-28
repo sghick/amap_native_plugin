@@ -61,6 +61,8 @@ class _AmapMapViewState extends State<AmapMapView> {
   bool _pinRenderScheduled = false;
   bool _pinRenderingActive = false;
   bool _pinRenderDirty = false;
+  Map<String, Object?>? _pendingPolylineUpdate;
+  bool _sendingPolylineUpdate = false;
 
   Map<String, Object?> get _creationParams {
     return <String, Object?>{
@@ -142,18 +144,31 @@ class _AmapMapViewState extends State<AmapMapView> {
     if (pinDefinitionsChanged) {
       _resetPinRenderState();
       _schedulePinRendering();
+      _pendingPolylineUpdate?['movingPinUpdates'] =
+          const <Map<String, Object?>>[];
     }
 
     if (!listEquals(oldWidget.polylines, widget.polylines)) {
-      _viewChannel
-          ?.invokeMethod<void>('updatePolylines', <String, Object?>{
-            'polylines': _polylinesJson,
-          })
-          .catchError((Object _) {});
-      if (!pinDefinitionsChanged && _movingPinUpdatesJson.isNotEmpty) {
+      final movingPinUpdates = pinDefinitionsChanged
+          ? const <Map<String, Object?>>[]
+          : _movingPinUpdatesJson;
+      final updatesTogether = defaultTargetPlatform.name == 'ohos';
+      final update = <String, Object?>{
+        'polylines': _polylinesJson,
+        if (updatesTogether) 'movingPinUpdates': movingPinUpdates,
+      };
+      if (updatesTogether) {
+        _pendingPolylineUpdate = update;
+        if (!_sendingPolylineUpdate) unawaited(_sendPolylineUpdates());
+      } else {
+        _viewChannel
+            ?.invokeMethod<void>('updatePolylines', update)
+            .catchError((Object _) {});
+      }
+      if (!updatesTogether && movingPinUpdates.isNotEmpty) {
         _viewChannel
             ?.invokeMethod<void>('updateMovingPins', <String, Object?>{
-              'updates': _movingPinUpdatesJson,
+              'updates': movingPinUpdates,
             })
             .catchError((Object _) {});
       }
@@ -184,7 +199,27 @@ class _AmapMapViewState extends State<AmapMapView> {
     // PlatformView.dispose。不要从 Dart 提前销毁 TextureMapView：否则后续 detach
     // 会进入高德 GLTextureView 的同步等待，部分真机会直接 ANR。
     _viewChannel = null;
+    _pendingPolylineUpdate = null;
     super.dispose();
+  }
+
+  Future<void> _sendPolylineUpdates() async {
+    _sendingPolylineUpdate = true;
+    try {
+      // Keep the latest playback frame while the native map is busy.
+      while (mounted && _viewChannel != null) {
+        final update = _pendingPolylineUpdate;
+        if (update == null) break;
+        _pendingPolylineUpdate = null;
+        try {
+          await _viewChannel!.invokeMethod<void>('updatePolylines', update);
+        } catch (_) {
+          // A disposed native view can reject an already dispatched update.
+        }
+      }
+    } finally {
+      _sendingPolylineUpdate = false;
+    }
   }
 
   @override
@@ -240,6 +275,7 @@ class _AmapMapViewState extends State<AmapMapView> {
   void _onPlatformViewCreated(int id) {
     if (!mounted) return;
     _viewChannel = MethodChannel('amap_native_plugin/map_view_$id');
+    _pendingPolylineUpdate = null;
     _viewChannel?.setMethodCallHandler(_handlePlatformViewCall);
     _viewChannel
         ?.invokeMethod<void>('updateCircleGeofences', <String, Object?>{

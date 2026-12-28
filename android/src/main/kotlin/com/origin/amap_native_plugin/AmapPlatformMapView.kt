@@ -34,6 +34,7 @@ class AmapPlatformMapView(
     private val channel = MethodChannel(binaryMessenger, "amap_native_plugin/map_view_$viewId")
     private var currentParams = creationParams
     private var disposed = false
+    private var renderFps: Int? = null
 
     /// GL 生命周期状态位：onPause/onResume 严格配对、不重复、不遗漏。
     /// init 里首次 onResume 后为 true；dispose 时凭它决定是否补一次 onPause。
@@ -137,6 +138,17 @@ class AmapPlatformMapView(
             return
         }
         when (call.method) {
+            "setRenderFps" -> {
+                val args = call.arguments as? Map<*, *>
+                val fps = args?.get("fps") as? Int
+                if (fps == null || (fps != 30 && fps != 60)) {
+                    result.error("invalid_arguments", "fps must be 30 or 60.", null)
+                    return
+                }
+                renderFps = fps
+                map.setRenderFps(fps)
+                result.success(null)
+            }
             "updateMyLocation" -> {
                 val args = call.arguments as? Map<*, *>
                 updateMyLocation(args?.get("showMyLocation") as? Boolean ?: false)
@@ -231,6 +243,7 @@ class AmapPlatformMapView(
     }
 
     private fun applyCreationParams(params: Map<*, *>?) {
+        renderFps?.let { map.setRenderFps(it) }
         overlays.clearAllOverlays()
         map.uiSettings.isZoomControlsEnabled =
             params?.get("zoomControlsEnabled") as? Boolean ?: true

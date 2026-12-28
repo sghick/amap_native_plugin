@@ -2,7 +2,7 @@
 
 在 Flutter 中嵌入原生高德地图，提供 Android、iOS、HarmonyOS 的基础地图渲染和交互。
 本仓库不依赖 Pawrio App，示例与验证也不要求 App 可集成运行。
-本轮工作分支为 `adapt/amap-0.1.3-ohos-core`，基于现有 0.1.3 源码提交 `8d8560c`，保留原 Git 历史。
+鸿蒙适配基线为 `adapt/amap-0.1.3-ohos-core`，基于现有 0.1.3 源码提交 `8d8560c`，保留原 Git 历史。
 
 ## 职责边界
 
@@ -111,9 +111,40 @@ final png = await controller?.takeSnapshot();
 `useTextureView` 是 Android 创建时参数，实例创建后需显式重建才能改变。
 `zoomControlsEnabled` 控制 Android SDK 的缩放控件；iOS/HarmonyOS 用 `zoomBy` 自行组合 Flutter 控件。
 
+### 地图渲染帧率
+
+不调用帧率接口时，Android、iOS、HarmonyOS 均保留各自 SDK 原有默认帧率和调度逻辑，不在创建地图时注入 60 帧。
+需要显式设置时，通过同一个 Dart 接口将 30 或 60 原值传给对应 SDK：
+
+```dart
+await controller?.setRenderFps(30);
+await controller?.setRenderFps(60);
+```
+
+接口只接受整数 30 或 60，其他值在 Dart 侧抛出 `ArgumentError`；原生侧也校验参数。
+设置作用于当前地图实例，不改变整个 Flutter 页面的帧率，不承诺设备实际始终达到该值。
+只在设置发生变化时调用，不要在每个动画帧重复调用。
+
+| 平台 | SDK 接口 | 语义 |
+| --- | --- | --- |
+| Android | `AMap.setRenderFps` | 显式目标帧率。当前锁定 SDK 设置后跳过原先的普通/动画/手势自适应目标选择；实际仍受负载限制。 |
+| iOS | `MAMapView.maxRenderFrame` | 最大帧率。保留 SDK 默认 `isAllowDecreaseFrame = YES`，允许自动降帧。 |
+| HarmonyOS | `AMap.setRenderFps` | SDK 渲染目标。地图异步就绪前的最新设置会保存并在创建时应用。 |
+
+三端底层策略不同，这不是统一的「限制最高帧率且保留所有平台原生自适应」接口。
+
+鸿蒙折线按输入列表下标复用原生覆盖物；点坐标与样式不变时不调用 SDK 更新。
+缩短列表或使某条折线不足两个有效坐标时释放相应覆盖物；回放重播和分段增减也遵守这一规则。
+折线与其 `movingPin` 的位置通过同一次方法通道调用下发，原生依次应用，不再拆成两次调用。
+这减少更新间隙，但不代表 SDK 提供跨覆盖物的事务式渲染。
+鸿蒙通道同时只发送一个折线更新，等待期间用最新进度替换待处理帧，原生返回后再发送；
+中间帧不会排队延迟播放，销毁时丢弃待处理帧，标记定义变化时清除旧标记索引的位置更新。
+
 自定义 marker 的 `child` 应有明确尺寸，会转换为 PNG。子组件异步图片重绘会触发补刷；同一时刻只有一个整组截图任务，
 持续重绘不会并发堆积或使每个结果都过期。定义改变与已销毁视图的旧结果被丢弃。
 图像转换错误通过 Flutter 错误通道报告，保留既有图像或原生默认 marker。
+鸿蒙自定义图片的底部中心对应地图坐标；标签高于图片时锚点跟随图片实际底边，默认圆点仍使用中心锚点。
+图片解码期间若移动位置变化，标记创建时使用最新位置。
 
 截图只包含原生 SDK 地图与覆盖物，不包含 Flutter 按钮、`centerPin`、弹窗和分享卡片。
 SDK 无图或超时返回 null；地图未就绪、隐藏、销毁或截图并发时通过平台错误报告。
@@ -174,7 +205,7 @@ consumer R8 规则随插件提供，保留实际需要的反射、JNI 和已知�
 
 CocoaPods 依赖 `AMap3DMap`、`AMapSearch ~> 9.8` 与 Flutter；搜索使用 `AMapSearchAPI`。
 使用地图蓝点前，宿主配置 Info.plist 位置用途并取得权限。插件不会弹宿主隐私流程或启动后台定位。
-本轮仅完成 Swift 语法检查，没有进行 iOS 构建和真机验收。
+帧率接口已使用本机实际 Flutter、MAMapKit、AMapFoundationKit、AMapSearchKit 和 iPhoneOS SDK 完成 Swift 类型检查；尚未做本轮 iOS App 链接构建和真机验收。
 
 ### HarmonyOS
 
@@ -223,14 +254,33 @@ cd example
 flutter run --dart-define=AMAP_ANDROID_API_KEY=... --dart-define=AMAP_IOS_API_KEY=...
 ```
 
+轨迹更新专项：
+
+```sh
+flutter test --no-pub test/track_replay_updates_test.dart test/marker_repaint_test.dart
+flutter test --no-pub test/render_fps_test.dart
+# 使用已有 Node.js（支持 node:test）和已有 TypeScript，不要求全局安装。
+TYPESCRIPT_PATH=/path/to/typescript/lib/typescript.js node --test test/ohos_overlay_renderer_test.cjs
+```
+
+`track_replay_updates_test.dart` 在标准 SDK 验证 Android 原有分开发送行为，在鸿蒙 SDK 额外验证
+折线与移动标记合并发送；原生逻辑测试覆盖连续 120 帧复用、静态线无重复更新、样式变化、空分段、
+删除与销毁、图片锚点和异步解码。原生测试替换 SDK 边界，实际 ArkTS 类型和 SDK 兼容性仍由 HAP 构建验证。
+鸿蒙 Dart 专项还验证通道繁忙时只发送最新帧，以及等待期间移除标记和销毁视图的边界。
+帧率专项验证 Dart 通道隔离、非法参数和原生错误传递，以及鸿蒙未设置时不调用 SDK 帧率接口、显式 30/60 切换、异步创建前设置和销毁边界。
+
 鸿蒙采用隔离的最小宿主进行 HAP 编译，校验 Dart 自动注册、原生 PlatformView 和高德动态库打包。
 该探针使用本机调试签名、仅用于构建；若包名复用现有应用，不应直接覆盖安装。
 
-当前插件的 24 项测试与 Dart 静态分析通过。新增搜索代码已通过隔离 Android Debug AAR、鸿蒙签名 Debug HAP 构建，以及 Swift 语法和 podspec Ruby 语法检查。
-本机只有 Apple Command Line Tools，缺少完整 Xcode 和 CocoaPods，iOS 编译与 pod lib lint 待在具备工具链的环境执行；语法检查不等于 SDK 链接验证。
+搜索接入阶段的 24 项测试与 Dart 静态分析通过。新增搜索代码已通过隔离 Android Debug AAR、鸿蒙签名 Debug HAP 构建，以及 Swift 语法和 podspec Ruby 语法检查。
+历史搜索接入阶段没有完成 iOS 链接验证。本轮帧率修改完成实际 SDK 的 Swift 类型检查；类型检查不等于 App 链接构建或真机验收，`pod lib lint` 尚未执行。
 鸿蒙隔离 App 已在真机验证地图瓦片、头像 marker、拖动与双击缩放、500 米虚线圆围栏、Tab 切换与前后台恢复。
 0.1.5 已修复 0.1.4 的截图失败，轨迹页分享预览完整显示地图 PNG 和统计卡片。
-本次无真实轨迹点，轨迹线和回放动画尚未验证；分享发送和保存相册尚未验证。
+轨迹修复专项通过标准 SDK 地图测试 18 项、鸿蒙通道测试 5 项，以及两套 SDK 的静态分析；原生逻辑专项在新增帧率默认值与切换覆盖后为 9 项。
+轨迹修复阶段的鸿蒙 Release HAP 已在保留 App 数据的真机覆盖安装；暂停和地图平移截图确认图片针尖对齐、覆盖层叠放正常。
+新增公开帧率接口的 Release HAP 已构建通过；本轮覆盖安装/启动未确认成功，检查时设备已断开，正式接口的真机验收待复测。
+原生回放更新开销与通道积压由专项回归验证；系统合成表面 FPS 不等于地图覆盖物帧率，尚不据此认定卡顿完全解决。
+分享发送和保存相册尚未验证。
 搜索模块的 App 接入与有效 Key 真机查询待插件发布后进行。
 搜索的 Android/iOS 真机验收仍待完成，鸿蒙本轮完成构建验证。
 发布版本为 1.0.0，pubspec、CocoaPods 与 OHPM 元数据版本保持一致。

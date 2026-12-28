@@ -32,6 +32,7 @@ export class AmapPlatformView extends PlatformView implements MethodCallHandler 
   private hostActive: boolean;
   private requestedVisible: boolean;
   private resumed: boolean = false;
+  private renderFps?: number;
   private snapshot?: MethodResult;
   private snapshotTimeout?: number;
   private readonly created = (view?: MapView, name?: string): void => {
@@ -41,6 +42,8 @@ export class AmapPlatformView extends PlatformView implements MethodCallHandler 
     view.getMapAsync((map: AMap): void => {
       if (this.disposed) return;
       this.map = map;
+      const fps = this.renderFps;
+      if (fps !== undefined) map.setRenderFps(fps);
       this.overlays = new OverlayRenderer(map);
       map.getUiSettings()?.setZoomControlsEnabled(false);
       map.setOnCameraChangeListener(new OnCameraChangeListener(
@@ -79,6 +82,15 @@ export class AmapPlatformView extends PlatformView implements MethodCallHandler 
       if (this.disposed) { result.error('map_disposed', 'The map has been disposed.', null); return; }
       const args = argumentsOf(call.args);
       switch (call.method) {
+        case 'setRenderFps':
+          const fps = numberOf(args.get('fps'), 0);
+          if (fps !== 30 && fps !== 60) {
+            result.error('invalid_arguments', 'fps must be 30 or 60.', null);
+            return;
+          }
+          this.renderFps = fps;
+          this.map?.setRenderFps(fps);
+          break;
         case 'updateMyLocation':
           this.data.set('showMyLocation', booleanOf(args.get('showMyLocation')));
           this.map?.setMyLocationEnabled(booleanOf(args.get('showMyLocation')));
@@ -94,20 +106,14 @@ export class AmapPlatformView extends PlatformView implements MethodCallHandler 
         case 'updatePolylines':
           this.data.set('polylines', mapsOf(args.get('polylines')));
           this.overlays?.updateLines(mapsOf(args.get('polylines')));
+          this.movePins(mapsOf(args.get('movingPinUpdates')));
           break;
         case 'updatePins':
           this.data.set('pins', mapsOf(args.get('pins')));
           await this.overlays?.updatePins(mapsOf(args.get('pins')));
           break;
         case 'updateMovingPins':
-          const updates = mapsOf(args.get('updates'));
-          const pins = mapsOf(this.data.get('pins'));
-          updates.forEach((update: Arguments) => {
-            const index = numberOf(update.get('index'), -1);
-            const position = update.get('position');
-            if (index >= 0 && index < pins.length && position !== undefined) pins[index].set('position', position);
-          });
-          this.overlays?.movePins(updates);
+          this.movePins(mapsOf(args.get('updates')));
           break;
         case 'moveCamera':
           const center = coordinateOf(args.get('center'));
@@ -150,6 +156,16 @@ export class AmapPlatformView extends PlatformView implements MethodCallHandler 
     if (count === 0) return;
     const bounds = builder.build();
     if (count > 0 && bounds !== undefined) this.map.moveCamera(CameraUpdateFactory.newLatLngBounds(bounds, vp2px(Math.max(0, padding))));
+  }
+
+  private movePins(updates: Arguments[]): void {
+    const pins = mapsOf(this.data.get('pins'));
+    updates.forEach((update: Arguments) => {
+      const index = numberOf(update.get('index'), -1);
+      const position = update.get('position');
+      if (index >= 0 && index < pins.length && position !== undefined) pins[index].set('position', position);
+    });
+    this.overlays?.movePins(updates);
   }
 
   private syncLifecycle(): void {
