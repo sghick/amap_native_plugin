@@ -11,6 +11,7 @@ final class AmapPlatformMapView: NSObject, FlutterPlatformView, MAMapViewDelegat
   private var mapLoaded = false
   private let channel: FlutterMethodChannel
   private var disposed = false
+  private var is3D: Bool?
 
   init(
     frame: CGRect,
@@ -81,6 +82,23 @@ final class AmapPlatformMapView: NSObject, FlutterPlatformView, MAMapViewDelegat
         let args = call.arguments as? [String: Any]
         self?.overlays.updateMovingPins(args?["updates"] as? [[String: Any]])
         result(nil)
+      case "setViewMode":
+        let args = call.arguments as? [String: Any]
+        guard let enabled = args?["is3D"] as? Bool else {
+          result(FlutterError(code: "invalid_arguments", message: "is3D must be a boolean.", details: nil))
+          return
+        }
+        self?.setViewMode(enabled)
+        result(nil)
+      case "resetBearing":
+        let args = call.arguments as? [String: Any]
+        if args?["animated"] as? Bool == true, let mapView = self?.mapView {
+          let north = (mapView.rotationDegree / 360).rounded() * 360
+          mapView.setRotationDegree(north, animated: true, duration: 0.25)
+        } else {
+          self?.mapView.rotationDegree = 0
+        }
+        result(nil)
       case "moveCamera":
         let args = call.arguments as? [String: Any]
         guard
@@ -92,11 +110,10 @@ final class AmapPlatformMapView: NSObject, FlutterPlatformView, MAMapViewDelegat
           result(FlutterError(code: "invalid_arguments", message: "center and zoom are required", details: nil))
           return
         }
-        self?.mapView.setCenter(
-          CLLocationCoordinate2D(latitude: latitude, longitude: longitude),
-          animated: true
+        self?.moveCamera(
+          center: CLLocationCoordinate2D(latitude: latitude, longitude: longitude),
+          zoom: CGFloat(zoom)
         )
-        self?.mapView.setZoomLevel(CGFloat(zoom), animated: true)
         result(nil)
       case "zoomBy":
         let args = call.arguments as? [String: Any]
@@ -151,7 +168,29 @@ final class AmapPlatformMapView: NSObject, FlutterPlatformView, MAMapViewDelegat
     return mapView
   }
 
+  private func setViewMode(_ enabled: Bool) {
+    is3D = enabled
+    mapView.isRotateCameraEnabled = enabled
+    mapView.isShowsBuildings = enabled
+    mapView.cameraDegree = enabled ? 40 : 0
+  }
+
+  private func moveCamera(center: CLLocationCoordinate2D, zoom: CGFloat) {
+    guard let is3D, let status = mapView.getMapStatus() else {
+      mapView.setCenter(center, animated: true)
+      mapView.setZoomLevel(zoom, animated: true)
+      return
+    }
+    status.centerCoordinate = center
+    status.zoomLevel = zoom
+    status.cameraDegree = is3D ? (status.cameraDegree > 0 ? status.cameraDegree : 40) : 0
+    mapView.setMapStatus(status, animated: true)
+  }
+
   private func applyCreationParams(_ params: [String: Any]?) {
+    defer {
+      if let enabled = params?["is3D"] as? Bool { setViewMode(enabled) }
+    }
     overlays.removeAllMapContent()
     mapView.showsUserLocation = params?["showMyLocation"] as? Bool ?? false
     mapView.isHidden = !(params?["visible"] as? Bool ?? true)

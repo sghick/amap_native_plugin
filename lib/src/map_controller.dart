@@ -3,6 +3,9 @@ part of '../amap_native_plugin.dart';
 typedef AmapCameraChangedCallback = void Function(AmapLatLng center);
 typedef AmapMapTapCallback = void Function(AmapLatLng position);
 
+/// The camera perspective and building display for an AMap view.
+enum AmapViewMode { twoD, threeD }
+
 class AmapMapController {
   AmapMapController(int mapId)
     : _channel = MethodChannel('amap_native_plugin/map_view_$mapId');
@@ -20,6 +23,27 @@ class AmapMapController {
     }
     return _channel.invokeMethod<void>('setRenderFps', <String, Object?>{
       'fps': fps,
+    });
+  }
+
+  /// Switches perspective on this map while preserving center, zoom and bearing.
+  ///
+  /// Two-dimensional mode disables tilt gestures. Building detail in 3D
+  /// depends on the map data and zoom level. Native failures complete the
+  /// returned future with a platform error.
+  Future<void> setViewMode(AmapViewMode mode) {
+    return _channel.invokeMethod<void>('setViewMode', <String, Object?>{
+      'is3D': mode == AmapViewMode.threeD,
+    });
+  }
+
+  /// Points this map north while preserving center, zoom and tilt.
+  ///
+  /// Set [animated] to transition using the native map animation. The future
+  /// completes after dispatch and reports native failures as platform errors.
+  Future<void> resetBearing({bool animated = false}) {
+    return _channel.invokeMethod<void>('resetBearing', <String, Object?>{
+      'animated': animated,
     });
   }
 

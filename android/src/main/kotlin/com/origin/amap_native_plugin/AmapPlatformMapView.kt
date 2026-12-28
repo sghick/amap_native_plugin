@@ -3,6 +3,7 @@ package com.origin.amap_native_plugin
 import android.content.Context
 import android.os.Bundle
 import android.view.View
+import com.amap.api.maps.CameraUpdate
 import com.amap.api.maps.CameraUpdateFactory
 import com.amap.api.maps.model.CameraPosition
 import com.amap.api.maps.model.LatLng
@@ -35,6 +36,8 @@ class AmapPlatformMapView(
     private var currentParams = creationParams
     private var disposed = false
     private var renderFps: Int? = null
+    private var is3D: Boolean? = creationParams?.get("is3D") as? Boolean
+    private var initialViewModeApplied = false
 
     /// GL 生命周期状态位：onPause/onResume 严格配对、不重复、不遗漏。
     /// init 里首次 onResume 后为 true；dispose 时凭它决定是否补一次 onPause。
@@ -179,6 +182,27 @@ class AmapPlatformMapView(
                 overlays.updateMovingPins(args?.get("updates") as? List<*>)
                 result.success(null)
             }
+            "setViewMode" -> {
+                val enabled = (call.arguments as? Map<*, *>)?.get("is3D") as? Boolean
+                if (enabled == null) {
+                    result.error("invalid_arguments", "is3D must be a boolean.", null)
+                    return
+                }
+                setViewMode(enabled)
+                cameraOwnedByHost = true
+                result.success(null)
+            }
+            "resetBearing" -> {
+                val animated = (call.arguments as? Map<*, *>)?.get("animated") == true
+                val update = CameraUpdateFactory.changeBearing(0f)
+                if (animated) {
+                    map.animateCamera(update)
+                } else {
+                    map.moveCamera(update)
+                }
+                cameraOwnedByHost = true
+                result.success(null)
+            }
             "moveCamera" -> {
                 val args = call.arguments as? Map<*, *>
                 val center = args?.get("center") as? Map<*, *>
@@ -190,7 +214,7 @@ class AmapPlatformMapView(
                     return
                 }
                 map.animateCamera(
-                    CameraUpdateFactory.newLatLngZoom(LatLng(latitude, longitude), zoom)
+                    cameraUpdate(LatLng(latitude, longitude), zoom)
                 )
                 rememberHostCamera(latitude, longitude, zoom)
                 result.success(null)
@@ -219,6 +243,23 @@ class AmapPlatformMapView(
             )
             else -> result.notImplemented()
         }
+    }
+
+    private fun setViewMode(enabled: Boolean) {
+        is3D = enabled
+        initialViewModeApplied = true
+        map.uiSettings.isTiltGesturesEnabled = enabled
+        map.showBuildings(enabled)
+        map.moveCamera(CameraUpdateFactory.changeTilt(if (enabled) 40f else 0f))
+    }
+
+    private fun cameraUpdate(center: LatLng, zoom: Float): CameraUpdate {
+        val enabled = is3D ?: return CameraUpdateFactory.newLatLngZoom(center, zoom)
+        val current = map.cameraPosition
+        val tilt = if (enabled) current.tilt.takeIf { it > 0f } ?: 40f else 0f
+        return CameraUpdateFactory.newCameraPosition(
+            CameraPosition(center, zoom, tilt, current.bearing)
+        )
     }
 
     private fun fitAllOverlays(paddingDp: Float) {
@@ -254,6 +295,7 @@ class AmapPlatformMapView(
         overlays.drawPins(params?.get("pins") as? List<*>)
         overlays.drawPolylines(params?.get("polylines") as? List<*>)
 
+        if (!initialViewModeApplied) is3D?.let { setViewMode(it) }
         if (cameraOwnedByHost) {
             return
         }
@@ -262,7 +304,7 @@ class AmapPlatformMapView(
         val longitude = (center["longitude"] as? Number)?.toDouble() ?: return
         val zoom = (params["initialZoom"] as? Number)?.toFloat() ?: 15f
 
-        map.moveCamera(CameraUpdateFactory.newLatLngZoom(LatLng(latitude, longitude), zoom))
+        map.moveCamera(cameraUpdate(LatLng(latitude, longitude), zoom))
     }
 
     // Map-load callbacks must retain runtime changes rather than replay initial visibility.

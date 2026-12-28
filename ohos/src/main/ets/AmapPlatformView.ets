@@ -1,5 +1,5 @@
 import { image } from '@kit.ImageKit';
-import { AMap, CameraUpdateFactory, LatLng, LatLngBounds, MapView, MapViewComponent, MapViewManager, OnCameraChangeListener } from '@amap/amap_lbs_map3d';
+import { AMap, CameraPosition, CameraUpdateFactory, LatLng, LatLngBounds, MapView, MapViewComponent, MapViewManager, OnCameraChangeListener } from '@amap/amap_lbs_map3d';
 import { BinaryMessenger } from '@ohos/flutter_ohos/src/main/ets/plugin/common/BinaryMessenger';
 import MethodCall from '@ohos/flutter_ohos/src/main/ets/plugin/common/MethodCall';
 import MethodChannel, { MethodCallHandler, MethodResult } from '@ohos/flutter_ohos/src/main/ets/plugin/common/MethodChannel';
@@ -33,6 +33,7 @@ export class AmapPlatformView extends PlatformView implements MethodCallHandler 
   private requestedVisible: boolean;
   private resumed: boolean = false;
   private renderFps?: number;
+  private is3D?: boolean;
   private snapshot?: MethodResult;
   private snapshotTimeout?: number;
   private readonly created = (view?: MapView, name?: string): void => {
@@ -52,6 +53,7 @@ export class AmapPlatformView extends PlatformView implements MethodCallHandler 
       map.setOnMapClickListener((point: LatLng) => { if (!this.disposed) this.channel.invokeMethod('mapTap', coordinateArguments(point)); });
       const center = coordinateOf(this.data.get('initialCenter'));
       if (center !== undefined) map.moveCamera(CameraUpdateFactory.newLatLngZoom(center, numberOf(this.data.get('initialZoom'), 12)));
+      if (this.is3D !== undefined) this.applyViewMode(map, this.is3D);
       this.overlays.updateCircles(mapsOf(this.data.get('circleGeofences')));
       this.overlays.updateLines(mapsOf(this.data.get('polylines')));
       this.overlays.updatePins(mapsOf(this.data.get('pins'))).catch(() => {});
@@ -66,6 +68,8 @@ export class AmapPlatformView extends PlatformView implements MethodCallHandler 
     this.onDispose = onDispose;
     this.mapViewName = 'amap_native_plugin_' + viewId + '_' + Date.now() + '_' + (++mapSequence);
     this.data = argumentsOf(args);
+    const initialMode = this.data.get('is3D');
+    if (typeof initialMode === 'boolean') this.is3D = initialMode;
     this.hostActive = active;
     this.requestedVisible = booleanOf(this.data.get('visible'), true);
     this.channel = new MethodChannel(messenger, 'amap_native_plugin/map_view_' + viewId);
@@ -115,13 +119,30 @@ export class AmapPlatformView extends PlatformView implements MethodCallHandler 
         case 'updateMovingPins':
           this.movePins(mapsOf(args.get('updates')));
           break;
+        case 'setViewMode':
+          const enabled = args.get('is3D');
+          if (typeof enabled !== 'boolean') {
+            result.error('invalid_arguments', 'is3D must be a boolean.', null);
+            return;
+          }
+          if (this.map !== undefined) this.applyViewMode(this.map, enabled);
+          this.is3D = enabled;
+          break;
+        case 'resetBearing':
+          const north = CameraUpdateFactory.changeBearing(0);
+          if (booleanOf(args.get('animated'))) {
+            this.map?.animateCamera(north);
+          } else {
+            this.map?.moveCamera(north);
+          }
+          break;
         case 'moveCamera':
           const center = coordinateOf(args.get('center'));
           if (center === undefined) throw new Error('A valid camera coordinate is required.');
           const zoom = numberOf(args.get('zoom'), 12);
           this.data.set('initialCenter', args.get('center')!);
           this.data.set('initialZoom', zoom);
-          this.map?.moveCamera(CameraUpdateFactory.newLatLngZoom(center, zoom));
+          this.moveCamera(center, zoom);
           break;
         case 'zoomBy':
           if (this.map === undefined) throw new Error('The map is not ready.');
@@ -136,6 +157,25 @@ export class AmapPlatformView extends PlatformView implements MethodCallHandler 
       }
       result.success(null);
     } catch (cause) { result.error('map_operation_failed', (cause as Error).message, null); }
+  }
+
+  private applyViewMode(map: AMap, enabled: boolean): void {
+    map.getUiSettings()?.setTiltGesturesEnabled(enabled);
+    map.showBuildings(enabled);
+    map.moveCamera(CameraUpdateFactory.changeTilt(enabled ? 40 : 0));
+  }
+
+  private moveCamera(center: LatLng, zoom: number): void {
+    const map = this.map;
+    if (map === undefined) return;
+    const current = map.getCameraPosition();
+    if (this.is3D === undefined || current === undefined) {
+      map.moveCamera(CameraUpdateFactory.newLatLngZoom(center, zoom));
+      return;
+    }
+    const tilt = this.is3D ? (current.tilt > 0 ? current.tilt : 40) : 0;
+    const position = new CameraPosition(center, zoom, tilt, current.bearing);
+    map.moveCamera(CameraUpdateFactory.newCameraPosition(position));
   }
 
   private fit(padding: number): void {

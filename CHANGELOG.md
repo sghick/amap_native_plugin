@@ -1,3 +1,8 @@
+## 1.0.2
+
+- Android、iOS 和鸿蒙支持 `AmapMapView.initialViewMode` 和 `AmapMapController.setViewMode`。切换 2D/3D 时保留中心、缩放和朝向，重新定位时保留当前模式。
+- 新增 `AmapMapController.resetBearing`，将地图转回正北并保留中心、缩放和倾角，调用方可通过 `animated` 开启原生相机动画。
+
 ## 1.0.1
 
 - 新增三端 `AmapMapController.setRenderFps(30/60)`，仅在显式调用时传递设置，未设置保留各 SDK 默认策略；保留 iOS SDK 默认自动降帧，文档区分 Android 显式目标与 iOS 最大帧率语义。

@@ -7,6 +7,7 @@ class AmapMapView extends StatefulWidget {
     this.height,
     this.initialCenter,
     this.initialZoom,
+    this.initialViewMode,
     this.circleGeofences = const <AmapCircleGeofence>[],
     this.pins = const <AmapMapPin>[],
     this.polylines = const <AmapMapPolyline>[],
@@ -27,6 +28,9 @@ class AmapMapView extends StatefulWidget {
   final double? height;
   final AmapLatLng? initialCenter;
   final double? initialZoom;
+
+  /// Perspective at creation. If omitted, the native SDK defaults apply.
+  final AmapViewMode? initialViewMode;
   final List<AmapCircleGeofence> circleGeofences;
   final List<AmapMapPin> pins;
   final List<AmapMapPolyline> polylines;
@@ -68,6 +72,8 @@ class _AmapMapViewState extends State<AmapMapView> {
     return <String, Object?>{
       'initialCenter': widget.initialCenter?.toJson(),
       'initialZoom': widget.initialZoom,
+      if (widget.initialViewMode case final mode?)
+        'is3D': mode == AmapViewMode.threeD,
       'circleGeofences': _circleGeofencesJson,
       'pins': _pinsJson,
       'polylines': _polylinesJson,
